@@ -18,6 +18,7 @@
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSIterator.h>
 #include <pexpert/pexpert.h>
+#include "ArmDTPowerTree.h"
 
 // Observation counters describe actual published nubs, not started drivers.
 extern "C" {
@@ -28,6 +29,8 @@ volatile uint32_t armdt_platform_bus_count = 0;
 volatile uint32_t armdt_platform_defaults_count = 0;
 volatile uint32_t armdt_platform_nvram_proxy = 0;
 volatile uint32_t armdt_platform_device_count = 0;
+// 1 when USB host devices get the power parent the hardware gives them. Drivers may read it instead of holding their devices on.
+volatile uint32_t armdt_platform_pm_tree = 0;
 }
 
 class ArmDTPlatform : public IODTPlatformExpert {
@@ -38,6 +41,7 @@ public:
   const char *excludeList (void) override;
   long getGMTTimeOfDay (void) override;
   void setGMTTimeOfDay (long secs) override;
+  void PMRegisterDevice (IOService *nub, IOService *device) override;
 private:
   bool hasNVRAMProxy (IOService *provider);
   bool createDeviceNubs (IOService *provider);
@@ -132,6 +136,16 @@ ArmDTPlatform::setGMTTimeOfDay (long secs)
   if (set != nullptr && secs > 0) {
     set ((uint64_t) secs);
   }
+}
+
+// platform-pm-tree=0 puts every device back below the root domain.
+void
+ArmDTPlatform::PMRegisterDevice (IOService *nub, IOService *device)
+{
+  if (armdt_platform_pm_tree != 0 && device != nullptr && armdt_attach_power_child (nub, device)) {
+    return;
+  }
+  IODTPlatformExpert::PMRegisterDevice (nub, device);
 }
 
 // Serialized empty name lists: XNU's processTopLevel() treats a null pointer
@@ -231,6 +245,9 @@ bool ArmDTPlatform::configure (IOService *provider)
     IOLog ("ArmDTPlatform: /chosen does not supply a usable CHRP NVRAM proxy\n");
     return false;
   }
+  unsigned powerTree = 1;
+  PE_parse_boot_argn ("platform-pm-tree", &powerTree, sizeof (powerTree));
+  armdt_platform_pm_tree = powerTree != 0;
   unsigned platformStage = 0;
   PE_parse_boot_argn ("platform-stage", &platformStage, sizeof (platformStage));
   if (platformStage == 1) {
